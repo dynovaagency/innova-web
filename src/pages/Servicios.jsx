@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import SupervisoresCarousel from '../components/supervisores/SupervisoresCarousel.jsx';
+import RedFederalLogo from '../components/supervisores/RedFederalLogo.jsx';
 import { getSupervisores } from '../data/supervisores.js';
 import styles from './Servicios.module.css';
 
@@ -161,9 +162,29 @@ function Servicios() {
         </aside>
       </div>
 
-      {/* Equipo de supervisión: por ahora solo en la pestaña de Supervisión. */}
+      {/* Equipo de supervisión: por ahora solo en la pestaña de Supervisión.
+          Los profesionales integran la Red Federal de Supervisión en Trabajo
+          Social, impulsada por Innova: va su presentación arriba del carrusel.
+          Texto tomado del manual de marca de la Red. */}
       {active === 'supervision' && (
         <div className={styles.team}>
+          <section className={styles.redFederal} aria-labelledby="red-federal-titulo">
+            <RedFederalLogo className={styles.redFederalLogo} />
+            <div className={styles.redFederalBody}>
+              <h2 id="red-federal-titulo" className={styles.redFederalTitle}>
+                Somos parte de una red federal
+              </h2>
+              <p className={styles.redFederalText}>
+                La Red Federal de Supervisión en Trabajo Social, impulsada por INNOVA, reúne a
+                profesionales de todo el país para construir espacios de reflexión sobre las
+                prácticas.
+              </p>
+              <p className={styles.redFederalQuote}>
+                Supervisar es pensar con otros/as, no controlar ni prescribir.
+              </p>
+            </div>
+          </section>
+
           <SupervisoresCarousel
             supervisores={getSupervisores()}
             title="Nuestro equipo de supervisión"

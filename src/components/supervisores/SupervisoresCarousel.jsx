@@ -4,6 +4,21 @@ import { ArrowRight, ChevronLeft, ChevronRight } from 'lucide-react';
 import { getIniciales } from '../../data/supervisores.js';
 import styles from './SupervisoresCarousel.module.css';
 
+// Cuántos puntitos de posición se ven a la vez. Si hay más posiciones,
+// a los costados aparece un indicador alargado de "hay más".
+const VISIBLE_DOTS = 3;
+
+/**
+ * Ventana de puntitos a mostrar: VISIBLE_DOTS posiciones alrededor de la
+ * actual (centrada salvo en los extremos) y si hay más a cada lado.
+ */
+const getDotsWindow = (page, pages) => {
+  const size = Math.min(VISIBLE_DOTS, pages);
+  const start = Math.min(Math.max(page - Math.floor(size / 2), 0), pages - size);
+  const end = start + size - 1;
+  return { start, end, moreBefore: start > 0, moreAfter: end < pages - 1 };
+};
+
 /**
  * Foto del profesional, o sus iniciales si todavía no hay foto.
  * La usan la tarjeta del carrusel y la página de perfil.
@@ -15,6 +30,8 @@ export function SupervisorFoto({ supervisor, className = '', eager = false }) {
         src={supervisor.foto}
         alt={`Foto de ${supervisor.nombre}`}
         className={`${styles.foto} ${className}`}
+        width={800}
+        height={1000}
         loading={eager ? 'eager' : 'lazy'}
       />
     );
@@ -29,9 +46,12 @@ export function SupervisorFoto({ supervisor, className = '', eager = false }) {
 /**
  * Carrusel de profesionales: varias tarjetas a la vista (4 en pantallas
  * grandes, 3 en notebooks, 2 en tablet, y en el celular una y un poco de
- * la siguiente). Se desliza con el dedo o con las flechas; los puntitos
- * muestran en qué parte está.
- * Cada tarjeta entera es un link al perfil.
+ * la siguiente). Se desliza con el dedo o con las flechas.
+ * Debajo, hasta 3 puntitos muestran la posición (el actual resaltado);
+ * si hay más posiciones, a los costados aparece un indicador alargado que
+ * avisa que el carrusel sigue y, al tocarlo, avanza o retrocede.
+ * Cada tarjeta entera es un link al perfil. Arriba del nombre va la
+ * localidad (es una red federal); si no está cargada, la especialidad.
  *
  * Props:
  *   supervisores: lista (ver src/data/supervisores.js)
@@ -96,6 +116,12 @@ function SupervisoresCarousel({ supervisores, title, subtitle }) {
 
   if (!supervisores?.length) return null;
 
+  const dotsWin = getDotsWindow(nav.page, nav.pages);
+  const dotPositions = Array.from(
+    { length: dotsWin.end - dotsWin.start + 1 },
+    (_, i) => dotsWin.start + i
+  );
+
   return (
     <section className={styles.section} aria-labelledby="supervisores-titulo">
       {(title || subtitle) && (
@@ -128,7 +154,9 @@ function SupervisoresCarousel({ supervisores, title, subtitle }) {
                   <SupervisorFoto supervisor={s} />
                 </div>
                 <div className={styles.body}>
-                  {s.especialidad && <p className={styles.eyebrow}>{s.especialidad}</p>}
+                  {(s.localidad || s.especialidad) && (
+                    <p className={styles.eyebrow}>{s.localidad || s.especialidad}</p>
+                  )}
                   <h3 className={styles.name}>{s.nombre}</h3>
                   {s.resumen && <p className={styles.summary}>{s.resumen}</p>}
                   <span className={styles.more}>
@@ -154,7 +182,15 @@ function SupervisoresCarousel({ supervisores, title, subtitle }) {
 
       {nav.pages > 1 && (
         <div className={styles.dots}>
-          {Array.from({ length: nav.pages }, (_, i) => (
+          {dotsWin.moreBefore && (
+            <button
+              type="button"
+              className={styles.dotMore}
+              onClick={() => scrollToPage(dotsWin.start - 1)}
+              aria-label="Ver profesionales anteriores"
+            />
+          )}
+          {dotPositions.map((i) => (
             <button
               key={i}
               type="button"
@@ -164,6 +200,17 @@ function SupervisoresCarousel({ supervisores, title, subtitle }) {
               aria-current={i === nav.page ? 'true' : undefined}
             />
           ))}
+          {dotsWin.moreAfter && (
+            <button
+              type="button"
+              className={styles.dotMore}
+              onClick={() => scrollToPage(dotsWin.end + 1)}
+              aria-label="Ver más profesionales"
+            />
+          )}
+          <span className={styles.srOnly} aria-live="polite">
+            Posición {nav.page + 1} de {nav.pages}
+          </span>
         </div>
       )}
     </section>

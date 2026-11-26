@@ -220,9 +220,12 @@
 .dots {
   display: flex;
   justify-content: center;
+  align-items: center;
   gap: var(--space-xs);
+  min-height: 12px;
 }
 
+/* Puntito de posición. */
 .dot {
   width: 8px;
   height: 8px;
@@ -231,12 +234,50 @@
   border-radius: var(--radius-pill);
   background-color: var(--color-border-strong, #cbd5e1);
   cursor: pointer;
-  transition: width var(--transition-fast), background-color var(--transition-fast);
+  transition: transform var(--transition-fast), background-color var(--transition-fast);
 }
 
+/* Posición actual: mismo puntito, más grande y en color. */
 .dotActive {
-  width: 24px;
   background-color: var(--color-primary);
+  transform: scale(1.35);
+}
+
+/* Indicador de "el carrusel sigue": alargado, finito y más suave, para
+   que no se confunda con un puntito de posición. */
+.dotMore {
+  width: 18px;
+  height: 4px;
+  padding: 0;
+  border: none;
+  border-radius: var(--radius-pill);
+  background-color: var(--color-border-strong, #cbd5e1);
+  opacity: 0.6;
+  cursor: pointer;
+  transition: opacity var(--transition-fast);
+}
+
+.dotMore:hover {
+  opacity: 1;
+}
+
+.dot:focus-visible,
+.dotMore:focus-visible {
+  outline: 2px solid var(--color-secondary);
+  outline-offset: 3px;
+}
+
+/* Texto solo para lectores de pantalla. */
+.srOnly {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
 }
 
 /* ---------- Responsive ---------- */

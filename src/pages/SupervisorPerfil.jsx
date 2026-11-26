@@ -1,8 +1,11 @@
 import { useEffect } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { ArrowLeft, BadgeCheck, GraduationCap, Monitor, Users } from 'lucide-react';
+import { ArrowLeft, BadgeCheck, GraduationCap, MapPin, Monitor, Users } from 'lucide-react';
 import { getSupervisorBySlug, getSupervisores } from '../data/supervisores.js';
-import SupervisoresCarousel, { SupervisorFoto } from '../components/supervisores/SupervisoresCarousel.jsx';
+import SupervisoresCarousel, {
+  SupervisorFoto,
+} from '../components/supervisores/SupervisoresCarousel.jsx';
+import RedFederalLogo from '../components/supervisores/RedFederalLogo.jsx';
 import styles from './SupervisorPerfil.module.css';
 
 const SECRETARIA_EMAIL = 'secretariainnova@trabajosocial.ar';
@@ -16,8 +19,9 @@ const mailtoAgenda = (nombre) => {
 /**
  * Perfil de un profesional de supervisión: /servicios/supervisiones/:slug
  *
- * Toma los datos de src/data/supervisores.js. Abajo muestra el carrusel
- * con el resto del equipo.
+ * Toma los datos de src/data/supervisores.js. En la columna lateral
+ * muestra los datos del encuentro y el sello de la Red Federal de
+ * Supervisión en Trabajo Social. Abajo, el carrusel con el resto del equipo.
  */
 function SupervisorPerfil() {
   const { slug } = useParams();
@@ -42,7 +46,9 @@ function SupervisorPerfil() {
       <div className={styles.page}>
         <div className={styles.notFound}>
           <h1>No encontramos este perfil</h1>
-          <p>Puede que el link esté mal escrito o que el profesional ya no forme parte del equipo.</p>
+          <p>
+            Puede que el link esté mal escrito o que el profesional ya no forme parte del equipo.
+          </p>
           <Link to="/servicios" className={styles.backBtn}>
             <ArrowLeft size={16} aria-hidden="true" />
             Ver Supervisión Profesional
@@ -52,8 +58,19 @@ function SupervisorPerfil() {
     );
   }
 
-  const { nombre, titulo, especialidad, matricula, areas = [], bio = [], formacion = [], modalidad = {} } =
-    supervisor;
+  const {
+    nombre,
+    nombreCorto,
+    titulo,
+    especialidad,
+    localidad,
+    matricula,
+    areas = [],
+    bio = [],
+    formacion = [],
+  } = supervisor;
+  const modalidad = supervisor.modalidad || {};
+  const tieneDetalles = Boolean(localidad || modalidad.formato || modalidad.encuentro || matricula);
 
   return (
     <div className={styles.page}>
@@ -69,7 +86,7 @@ function SupervisorPerfil() {
           </nav>
           <h1 className={styles.headerTitle}>{nombre}</h1>
           <p className={styles.headerSubtitle}>
-            {[titulo, especialidad].filter(Boolean).join(' · ')}
+            {[titulo, localidad || especialidad].filter(Boolean).join(' · ')}
           </p>
         </div>
       </header>
@@ -83,46 +100,64 @@ function SupervisorPerfil() {
             <a href={mailtoAgenda(nombre)} className={styles.ctaBtn}>
               Agendar una sesión
             </a>
-            <ul className={styles.detailsList}>
-              {modalidad.formato && (
-                <li className={styles.detailItem}>
-                  <span className={styles.detailIcon}>
-                    <Users size={18} aria-hidden="true" />
-                  </span>
-                  <div>
-                    <span className={styles.detailLabel}>Modalidad</span>
-                    <span className={styles.detailValue}>{modalidad.formato}</span>
-                  </div>
-                </li>
-              )}
-              {modalidad.encuentro && (
-                <li className={styles.detailItem}>
-                  <span className={styles.detailIcon}>
-                    <Monitor size={18} aria-hidden="true" />
-                  </span>
-                  <div>
-                    <span className={styles.detailLabel}>Tipo de encuentro</span>
-                    <span className={styles.detailValue}>{modalidad.encuentro}</span>
-                  </div>
-                </li>
-              )}
-              {matricula && (
-                <li className={styles.detailItem}>
-                  <span className={styles.detailIcon}>
-                    <BadgeCheck size={18} aria-hidden="true" />
-                  </span>
-                  <div>
-                    <span className={styles.detailLabel}>Matrícula</span>
-                    <span className={styles.detailValue}>{matricula}</span>
-                  </div>
-                </li>
-              )}
-            </ul>
+            {tieneDetalles && (
+              <ul className={styles.detailsList}>
+                {localidad && (
+                  <li className={styles.detailItem}>
+                    <span className={styles.detailIcon}>
+                      <MapPin size={18} aria-hidden="true" />
+                    </span>
+                    <div>
+                      <span className={styles.detailLabel}>Localidad</span>
+                      <span className={styles.detailValue}>{localidad}</span>
+                    </div>
+                  </li>
+                )}
+                {modalidad.formato && (
+                  <li className={styles.detailItem}>
+                    <span className={styles.detailIcon}>
+                      <Users size={18} aria-hidden="true" />
+                    </span>
+                    <div>
+                      <span className={styles.detailLabel}>Modalidad</span>
+                      <span className={styles.detailValue}>{modalidad.formato}</span>
+                    </div>
+                  </li>
+                )}
+                {modalidad.encuentro && (
+                  <li className={styles.detailItem}>
+                    <span className={styles.detailIcon}>
+                      <Monitor size={18} aria-hidden="true" />
+                    </span>
+                    <div>
+                      <span className={styles.detailLabel}>Tipo de encuentro</span>
+                      <span className={styles.detailValue}>{modalidad.encuentro}</span>
+                    </div>
+                  </li>
+                )}
+                {matricula && (
+                  <li className={styles.detailItem}>
+                    <span className={styles.detailIcon}>
+                      <BadgeCheck size={18} aria-hidden="true" />
+                    </span>
+                    <div>
+                      <span className={styles.detailLabel}>Matrícula</span>
+                      <span className={styles.detailValue}>{matricula}</span>
+                    </div>
+                  </li>
+                )}
+              </ul>
+            )}
+
+            <div className={styles.redFederal}>
+              <span className={styles.redFederalLabel}>Integra la</span>
+              <RedFederalLogo className={styles.redFederalLogo} />
+            </div>
           </div>
         </aside>
 
         <article className={styles.main}>
-          <h2 className={styles.sectionTitle}>Sobre {nombre.split(' ')[0]}</h2>
+          <h2 className={styles.sectionTitle}>Sobre {nombreCorto || nombre.split(' ')[0]}</h2>
           {bio.map((parrafo, i) => (
             <p key={i}>{parrafo}</p>
           ))}
