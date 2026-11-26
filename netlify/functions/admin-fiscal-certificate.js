@@ -14,6 +14,14 @@
  *   Guarda el .crt que devolvió ARCA. Se valida que corresponda a la
  *   clave privada guardada y al CUIT del emisor, y que no esté vencido.
  *   Response: { emisor }
+ *
+ * Body: { action: 'import-key-cert', keyPem: string, certPem: string }
+ *   Para quien ya generó su clave y su certificado por fuera de la
+ *   plataforma (por ejemplo con OpenSSL). Se valida que la clave sea
+ *   legible, que corresponda al certificado y al CUIT del emisor, y que
+ *   no esté vencido. La clave se guarda cifrada, igual que las generadas
+ *   acá. Reemplaza cualquier pedido o certificado anterior.
+ *   Response: { emisor }
  */
 
 import { ok, error, preflight } from './_lib/config.js';
@@ -25,11 +33,13 @@ import {
   generateKeyAndCsr,
   getSupabase,
   inspectCertificate,
+  inspectImportedPair,
   isEncryptionConfigured,
   toApiEmisor,
 } from './_lib/fiscal.js';
 
 const MAX_CERT_LENGTH = 20000;
+const MAX_KEY_LENGTH = 20000;
 
 export const handler = async (event) => {
   if (event.httpMethod === 'OPTIONS') return preflight();
@@ -122,7 +132,47 @@ export const handler = async (event) => {
       return ok({ emisor: toApiEmisor(data, { includeCsr: true }) });
     }
 
-    return error(400, "action debe ser 'generate-csr' o 'upload-cert'");
+    if (body.action === 'import-key-cert') {
+      const keyPem = String(body.keyPem || '').trim();
+      const certPem = String(body.certPem || '').trim();
+      if (!keyPem) return error(400, 'Falta la clave privada');
+      if (!certPem) return error(400, 'Falta el certificado');
+      if (keyPem.length > MAX_KEY_LENGTH) return error(400, 'El archivo es demasiado grande para ser una clave privada');
+      if (certPem.length > MAX_CERT_LENGTH) return error(400, 'El archivo es demasiado grande para ser un certificado');
+
+      const result = inspectImportedPair({ keyPem, certPem, cuit: emisor.cuit });
+      if (!result.valid) return error(400, result.reason);
+
+      const { data, error: updateError } = await supabase
+        .from('emisores')
+        .update({
+          private_key_enc: encryptSecret(result.privateKeyPem),
+          // No hay pedido generado por la plataforma: el CSR lo hizo el admin.
+          csr_pem: null,
+          csr_generated_at: null,
+          cert_pem: certPem,
+          cert_expires_at: result.expiresAt,
+          cert_uploaded_at: new Date().toISOString(),
+          // ta_enc y arca_check NO se borran: ambos guardan la huella del
+          // certificado y se ignoran solos si cambió. Si se reimporta el
+          // mismo certificado, conservar el ticket evita que ARCA lo
+          // rechace por 12 horas ("ya posee un TA válido").
+        })
+        .eq('id', emisor.id)
+        .select()
+        .single();
+      if (updateError) throw updateError;
+
+      console.log('[admin-fiscal-certificate] clave y certificado importados', {
+        admin: auth.admin.email,
+        cuit: emisor.cuit,
+        expiresAt: result.expiresAt,
+        replacedCert: Boolean(emisor.cert_pem),
+      });
+      return ok({ emisor: toApiEmisor(data, { includeCsr: true }) });
+    }
+
+    return error(400, "action debe ser 'generate-csr', 'upload-cert' o 'import-key-cert'");
   } catch (err) {
     console.error('[admin-fiscal-certificate] error:', err);
     return error(500, 'No se pudo procesar el certificado', { details: err.message });

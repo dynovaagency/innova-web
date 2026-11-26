@@ -182,7 +182,7 @@ export async function generateInvoicePDF({ factura, descripcion, asociada = null
   y -= 18;
 
   // ---------------- Cabecera ----------------
-  const headH = 120;
+  const headH = 134;
   box(L, y - headH, W, headH);
   page.drawLine({ start: { x: mid, y: y - 46 }, end: { x: mid, y: y - headH }, thickness: 0.8, color: COLORS.border });
 
@@ -222,6 +222,9 @@ export async function generateInvoicePDF({ factura, descripcion, asociada = null
   labelValue('Fecha de emisión:', formatDay(factura.fecha), rx, ry);
   ry -= 14;
   labelValue('CUIT:', formatCuit(emisor.cuit), rx, ry);
+  ry -= 14;
+  // Facturas emitidas antes de que existiera el campo no lo tienen.
+  labelValue('Ingresos Brutos:', emisor.iibb || '—', rx, ry);
   ry -= 14;
   labelValue('Inicio de actividades:', formatDay(emisor.inicioActividades), rx, ry);
   y -= headH;

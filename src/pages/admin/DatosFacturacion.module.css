@@ -169,6 +169,68 @@
   cursor: not-allowed;
 }
 
+/* ---------- Modo de carga del certificado ---------- */
+
+.modeSwitch {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: var(--space-2xs);
+  padding: var(--space-2xs);
+  margin-bottom: var(--space-md);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background-color: var(--color-background);
+}
+
+.modeBtn,
+.modeBtnActive {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-xs);
+  padding: var(--space-xs) var(--space-md);
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  font-family: var(--font-body);
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-semibold);
+  cursor: pointer;
+  transition: background-color var(--transition-fast), color var(--transition-fast);
+}
+
+.modeBtn {
+  background-color: transparent;
+  color: var(--color-text-muted);
+}
+
+.modeBtn:hover:not(:disabled) {
+  color: var(--color-primary);
+}
+
+.modeBtnActive {
+  background-color: var(--color-surface);
+  border-color: var(--color-border);
+  color: var(--color-primary);
+  box-shadow: var(--shadow-sm);
+}
+
+.modeBtn:disabled,
+.modeBtnActive:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.fileList {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--font-size-xs);
+  color: var(--color-text-muted);
+}
+
+.fileList li {
+  overflow-wrap: anywhere;
+}
+
 /* ---------- Pasos del certificado ---------- */
 
 .steps {
@@ -358,5 +420,15 @@
 @media (max-width: 640px) {
   .grid {
     grid-template-columns: 1fr;
+  }
+
+  .modeSwitch {
+    display: flex;
+  }
+
+  .modeBtn,
+  .modeBtnActive {
+    flex: 1 1 100%;
+    justify-content: center;
   }
 }

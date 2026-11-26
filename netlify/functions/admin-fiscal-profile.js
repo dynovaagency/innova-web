@@ -10,15 +10,17 @@
  *   Body: {
  *     razonSocial, cuit, condicionFiscal,
  *     puntoVenta?, domicilioFiscal?, inicioActividades?   (YYYY-MM-DD)
+ *     iibb?   (texto libre: número de inscripción, CUIT, "No alcanzado"…)
  *   }
  *   Response: { emisor, created, certificateReset }
  *
  * Reglas:
  *   - El CUIT se valida con dígito verificador y no puede repetirse
  *     entre emisores.
- *   - Si cambia el CUIT o la razón social y ya había un pedido de
- *     certificado, se descarta (el CSR lleva esos datos adentro) y hay
- *     que generar uno nuevo.
+ *   - Si cambia el CUIT y ya había un pedido de certificado o un
+ *     certificado, se descartan (están emitidos para el CUIT anterior) y
+ *     hay que generar o importar uno nuevo. Cambiar solo la razón social
+ *     NO los descarta: ARCA identifica el certificado por el CUIT.
  *   - El primer emisor que se crea queda como emisor por defecto.
  */
 
@@ -34,6 +36,8 @@ import {
   normalizeCuit,
   toApiEmisor,
 } from './_lib/fiscal.js';
+
+const IIBB_MAX_LENGTH = 60;
 
 const isValidDate = (value) =>
   /^\d{4}-\d{2}-\d{2}$/.test(value) && !Number.isNaN(new Date(value).getTime());
@@ -67,6 +71,7 @@ const handlePost = async (admin, body) => {
   const condicionFiscal = body.condicionFiscal;
   const domicilioFiscal = String(body.domicilioFiscal || '').trim() || null;
   const inicioActividades = body.inicioActividades || null;
+  const iibb = String(body.iibb || '').trim().replace(/\s+/g, ' ') || null;
   const puntoVenta =
     body.puntoVenta === '' || body.puntoVenta === null || body.puntoVenta === undefined
       ? null
@@ -83,6 +88,9 @@ const handlePost = async (admin, body) => {
   }
   if (inicioActividades && !isValidDate(inicioActividades)) {
     validation.push('inicioActividades: La fecha no es válida.');
+  }
+  if (iibb && iibb.length > IIBB_MAX_LENGTH) {
+    validation.push(`iibb: Puede tener hasta ${IIBB_MAX_LENGTH} caracteres.`);
   }
   if (validation.length > 0) {
     return error(400, 'Revisá los datos de facturación', { validation });
@@ -112,6 +120,7 @@ const handlePost = async (admin, body) => {
     punto_venta: puntoVenta,
     domicilio_fiscal: domicilioFiscal,
     inicio_actividades: inicioActividades,
+    iibb,
   };
 
   if (!existing) {
@@ -137,11 +146,11 @@ const handlePost = async (admin, body) => {
     });
   }
 
-  // El CSR lleva adentro el CUIT y la razón social: si cambian, el
-  // pedido y el certificado anteriores dejan de servir.
-  const identityChanged =
-    existing.cuit !== cuit || existing.razon_social !== razonSocial;
-  const certificateReset = identityChanged && Boolean(existing.csr_pem || existing.cert_pem);
+  // El pedido y el certificado están emitidos para un CUIT: si cambia,
+  // dejan de servir. La razón social no afecta (ARCA usa el CUIT).
+  const cuitChanged = existing.cuit !== cuit;
+  const certificateReset =
+    cuitChanged && Boolean(existing.csr_pem || existing.cert_pem || existing.private_key_enc);
 
   if (certificateReset) {
     Object.assign(fields, {
@@ -151,6 +160,8 @@ const handlePost = async (admin, body) => {
       cert_pem: null,
       cert_expires_at: null,
       cert_uploaded_at: null,
+      ta_enc: null,
+      arca_check: null,
     });
   }
 

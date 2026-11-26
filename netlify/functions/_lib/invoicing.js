@@ -205,12 +205,18 @@ const calcImportes = (total, condicionFiscal) => {
   return { neto: round2(total), iva: null };
 };
 
+/**
+ * Foto de los datos del emisor al momento de emitir. El PDF se arma
+ * siempre con esto, así sale igual aunque el emisor cambie sus datos
+ * después.
+ */
 const emisorSnapshot = (emisor) => ({
   razonSocial: emisor.razon_social,
   cuit: emisor.cuit,
   condicionFiscal: emisor.condicion_fiscal,
   domicilioFiscal: emisor.domicilio_fiscal,
   inicioActividades: emisor.inicio_actividades,
+  iibb: emisor.iibb,
   puntoVenta: emisor.punto_venta,
 });
 

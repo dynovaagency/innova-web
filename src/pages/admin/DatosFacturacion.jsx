@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { CheckCircle, Download, FileKey, PlugZap, Save, Star, Upload, XCircle } from 'lucide-react';
+import { CheckCircle, Download, FileKey, KeyRound, PlugZap, Save, Star, Upload, XCircle } from 'lucide-react';
 import { adminFetch } from '../../lib/adminFetch.js';
 import { isValidCuitCuil, normalizeCuitCuil } from '../../lib/validators.js';
 import Badge from '../../components/admin/Badge.jsx';
@@ -11,7 +11,11 @@ import styles from './DatosFacturacion.module.css';
  *
  * Cada admin que vaya a emitir facturas carga acá, por su cuenta:
  *   1. Sus datos fiscales.
- *   2. Su certificado digital de ARCA (pedido → ARCA → subir .crt).
+ *   2. Su certificado digital de ARCA, de una de dos formas:
+ *      - Generar el pedido acá (pedido → ARCA → subir .crt). La clave
+ *        privada nunca sale de la plataforma.
+ *      - Importar una clave y un certificado que ya generó por fuera
+ *        (por ejemplo con OpenSSL): sube el .key y el .crt juntos.
  *
  * Una vez cargado el certificado, el admin puede probar la conexión con
  * ARCA (sin emitir nada) para confirmar que todo quedó bien configurado.
@@ -36,6 +40,16 @@ const emptyForm = {
   puntoVenta: '',
   domicilioFiscal: '',
   inicioActividades: '',
+  iibb: '',
+};
+
+const IIBB_MAX_LENGTH = 60;
+const MAX_FILE_SIZE = 20000;
+
+// Modo de carga del certificado.
+const CERT_MODES = {
+  generar: 'generar',
+  importar: 'importar',
 };
 
 const formatCuit = (cuit) =>
@@ -75,8 +89,12 @@ function DatosFacturacion({ toast }) {
   const [defaultBusy, setDefaultBusy] = useState(null);
   const [testBusy, setTestBusy] = useState(false);
   const [testSteps, setTestSteps] = useState(null);
+  const [certMode, setCertMode] = useState(CERT_MODES.generar);
+  const [importFiles, setImportFiles] = useState({ key: null, cert: null });
 
   const fileInputRef = useRef(null);
+  const keyInputRef = useRef(null);
+  const importCertInputRef = useRef(null);
 
   const applyEmisor = (e) => {
     setEmisor(e);
@@ -88,6 +106,7 @@ function DatosFacturacion({ toast }) {
         puntoVenta: e.puntoVenta ? String(e.puntoVenta) : '',
         domicilioFiscal: e.domicilioFiscal || '',
         inicioActividades: e.inicioActividades || '',
+        iibb: e.iibb || '',
       });
     }
   };
@@ -110,6 +129,8 @@ function DatosFacturacion({ toast }) {
       setEncryptionConfigured(data.encryptionConfigured !== false);
       if (data.emisor) {
         applyEmisor(data.emisor);
+        // Certificado cargado sin pedido generado acá = fue importado.
+        if (data.emisor.hasCert && !data.emisor.hasCsr) setCertMode(CERT_MODES.importar);
       } else {
         setForm({
           ...emptyForm,
@@ -145,6 +166,9 @@ function DatosFacturacion({ toast }) {
         errors.puntoVenta = 'Tiene que ser un número entre 1 y 99998.';
       }
     }
+    if (form.iibb.trim().length > IIBB_MAX_LENGTH) {
+      errors.iibb = `Puede tener hasta ${IIBB_MAX_LENGTH} caracteres.`;
+    }
     return errors;
   };
 
@@ -167,6 +191,7 @@ function DatosFacturacion({ toast }) {
           cuit: normalizeCuitCuil(form.cuit),
           puntoVenta: form.puntoVenta ? Number(form.puntoVenta) : null,
           inicioActividades: form.inicioActividades || null,
+          iibb: form.iibb.trim() || null,
         }),
       });
       const body = await res.json().catch(() => ({}));
@@ -179,7 +204,7 @@ function DatosFacturacion({ toast }) {
       toast.success(
         'Datos guardados',
         body.certificateReset
-          ? 'Cambiaste el CUIT o el nombre: tenés que generar un certificado nuevo.'
+          ? 'Cambiaste el CUIT: el certificado anterior dejó de servir y tenés que cargar uno nuevo.'
           : 'Tus datos de facturación se actualizaron.'
       );
     } catch (err) {
@@ -236,7 +261,9 @@ function DatosFacturacion({ toast }) {
   };
 
   const handleGenerateClick = () => {
-    if (emisor?.hasCsr) setConfirmRegenerate(true);
+    // Confirmamos si hay algo que se pierde: un pedido anterior o un
+    // certificado cargado (incluido uno importado, que no tiene pedido).
+    if (emisor?.hasCsr || emisor?.hasCert) setConfirmRegenerate(true);
     else handleGenerate();
   };
 
@@ -254,6 +281,36 @@ function DatosFacturacion({ toast }) {
       'Certificado cargado',
       'Ya quedó asociado a tu cuenta.'
     );
+  };
+
+  // ---------- Importar clave + certificado ----------
+
+  const handleImportFile = (kind) => async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    if (file.size > MAX_FILE_SIZE) {
+      toast.error(
+        'Archivo incorrecto',
+        kind === 'key'
+          ? 'Ese archivo es demasiado grande para ser una clave privada.'
+          : 'Ese archivo es demasiado grande para ser un certificado.'
+      );
+      return;
+    }
+    const content = await file.text();
+    setImportFiles((prev) => ({ ...prev, [kind]: { name: file.name, content } }));
+  };
+
+  const handleImport = async () => {
+    if (!importFiles.key || !importFiles.cert) return;
+    const updated = await certificateAction(
+      { action: 'import-key-cert', keyPem: importFiles.key.content, certPem: importFiles.cert.content },
+      'Certificado importado',
+      'La clave quedó guardada cifrada. Ahora probá la conexión con ARCA.'
+    );
+    // Si salió bien, no dejamos la clave en la memoria del navegador.
+    if (updated) setImportFiles({ key: null, cert: null });
   };
 
   const handleTestConnection = async () => {
@@ -427,6 +484,24 @@ function DatosFacturacion({ toast }) {
             <span className={styles.hint}>Sale impreso en cada factura.</span>
           </div>
 
+          <div className={styles.field}>
+            <label htmlFor="fiscal-iibb" className={styles.label}>Ingresos Brutos</label>
+            <input
+              id="fiscal-iibb"
+              type="text"
+              value={form.iibb}
+              onChange={handleChange('iibb')}
+              className={fieldErrors.iibb ? styles.inputError : styles.input}
+              disabled={saving}
+              maxLength={IIBB_MAX_LENGTH}
+              placeholder="Número de inscripción, CUIT, “No alcanzado” o “Exento”"
+            />
+            <span className={styles.hint}>
+              Tal como figura en tu constancia. Sale impreso en cada factura.
+            </span>
+            {fieldErrors.iibb && <span className={styles.errorText}>{fieldErrors.iibb}</span>}
+          </div>
+
           <div className={styles.grid}>
             <div className={styles.field}>
               <label htmlFor="fiscal-inicio" className={styles.label}>Inicio de actividades</label>
@@ -480,7 +555,7 @@ function DatosFacturacion({ toast }) {
             ) : emisor.hasCsr ? (
               <Badge variant="warning">Falta subir el certificado</Badge>
             ) : (
-              <Badge variant="neutral">Sin generar</Badge>
+              <Badge variant="neutral">Sin cargar</Badge>
             )}
           </div>
 
@@ -496,93 +571,216 @@ function DatosFacturacion({ toast }) {
             </div>
           )}
 
+          <div className={styles.modeSwitch} role="tablist" aria-label="Cómo cargar el certificado">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={certMode === CERT_MODES.generar}
+              className={certMode === CERT_MODES.generar ? styles.modeBtnActive : styles.modeBtn}
+              onClick={() => setCertMode(CERT_MODES.generar)}
+              disabled={certBusy}
+            >
+              <FileKey size={16} aria-hidden="true" />
+              Generar el pedido acá
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={certMode === CERT_MODES.importar}
+              className={certMode === CERT_MODES.importar ? styles.modeBtnActive : styles.modeBtn}
+              onClick={() => setCertMode(CERT_MODES.importar)}
+              disabled={certBusy}
+            >
+              <KeyRound size={16} aria-hidden="true" />
+              Ya tengo clave y certificado
+            </button>
+          </div>
+
           <ol className={styles.steps}>
-            <li className={styles.step}>
-              <div className={styles.stepBody}>
-                <strong>Generá el pedido de certificado</strong>
-                <p>Se descarga un archivo <code>.csr</code> con tu CUIT.</p>
-                <div className={styles.stepActions}>
-                  <button
-                    type="button"
-                    className={emisor.hasCsr ? styles.secondaryBtn : styles.primaryBtn}
-                    onClick={handleGenerateClick}
-                    disabled={certBusy || !encryptionConfigured}
-                  >
-                    <FileKey size={16} aria-hidden="true" />
-                    {emisor.hasCsr ? 'Generar un pedido nuevo' : 'Generar pedido'}
-                  </button>
-                  {emisor.hasCsr && emisor.csrPem && (
-                    <button
-                      type="button"
-                      className={styles.secondaryBtn}
-                      onClick={() => downloadCsr(emisor.csrPem, emisor.cuit)}
-                      disabled={certBusy}
-                    >
-                      <Download size={16} aria-hidden="true" />
-                      Volver a descargar el .csr
-                    </button>
-                  )}
-                </div>
-                {emisor.hasCsr && (
-                  <span className={styles.hint}>Pedido generado el {formatDate(emisor.csrGeneratedAt)}.</span>
-                )}
-              </div>
-            </li>
+            {certMode === CERT_MODES.generar ? (
+              <>
+                <li className={styles.step}>
+                  <div className={styles.stepBody}>
+                    <strong>Generá el pedido de certificado</strong>
+                    <p>Se descarga un archivo <code>.csr</code> con tu CUIT.</p>
+                    <div className={styles.stepActions}>
+                      <button
+                        type="button"
+                        className={emisor.hasCsr ? styles.secondaryBtn : styles.primaryBtn}
+                        onClick={handleGenerateClick}
+                        disabled={certBusy || !encryptionConfigured}
+                      >
+                        <FileKey size={16} aria-hidden="true" />
+                        {emisor.hasCsr ? 'Generar un pedido nuevo' : 'Generar pedido'}
+                      </button>
+                      {emisor.hasCsr && emisor.csrPem && (
+                        <button
+                          type="button"
+                          className={styles.secondaryBtn}
+                          onClick={() => downloadCsr(emisor.csrPem, emisor.cuit)}
+                          disabled={certBusy}
+                        >
+                          <Download size={16} aria-hidden="true" />
+                          Volver a descargar el .csr
+                        </button>
+                      )}
+                    </div>
+                    {emisor.hasCsr && (
+                      <span className={styles.hint}>Pedido generado el {formatDate(emisor.csrGeneratedAt)}.</span>
+                    )}
+                  </div>
+                </li>
 
-            <li className={styles.step}>
-              <div className={styles.stepBody}>
-                <strong>Subí el pedido a ARCA y descargá el certificado</strong>
-                {isHomologacion ? (
-                  <ul>
-                    <li>Entrá a ARCA con tu clave fiscal y abrí el servicio <em>WSASS – Autogestión Certificados Homologación</em>.</li>
-                    <li>En <em>Nuevo certificado</em>, poné un nombre (por ejemplo <code>innovaweb</code>), pegá el contenido del <code>.csr</code> y creá el certificado.</li>
-                    <li>Copiá el resultado en un archivo <code>.crt</code>.</li>
-                    <li>En <em>Crear autorización a servicio</em>, autorizá ese certificado para el servicio <code>wsfe</code>.</li>
-                  </ul>
-                ) : (
-                  <ul>
-                    <li>Entrá a ARCA con tu clave fiscal y abrí <em>Administración de Certificados Digitales</em>.</li>
-                    <li>Elegí <em>Agregar alias</em>, poné un nombre (por ejemplo <code>innovaweb</code>), subí el archivo <code>.csr</code> y descargá el <code>.crt</code>.</li>
-                    <li>En <em>Administrador de Relaciones de Clave Fiscal</em>, creá una nueva relación para el servicio <em>Facturación Electrónica</em> (dentro de WebServices) y elegí como representante el alias que creaste.</li>
-                    <li>En <em>Administración de puntos de venta y domicilios</em>, creá un punto de venta de tipo Web Services y cargá el número más arriba.</li>
-                  </ul>
-                )}
-                <span className={styles.hint}>
-                  Si algún servicio no te aparece, se agrega desde “Administrador de Relaciones de Clave Fiscal”. Tu contador puede ayudarte con estos pasos.
-                </span>
-              </div>
-            </li>
+                <li className={styles.step}>
+                  <div className={styles.stepBody}>
+                    <strong>Subí el pedido a ARCA y descargá el certificado</strong>
+                    {isHomologacion ? (
+                      <ul>
+                        <li>Entrá a ARCA con tu clave fiscal y abrí el servicio <em>WSASS – Autogestión Certificados Homologación</em>.</li>
+                        <li>En <em>Nuevo certificado</em>, poné un nombre (por ejemplo <code>innovaweb</code>), pegá el contenido del <code>.csr</code> y creá el certificado.</li>
+                        <li>Copiá el resultado en un archivo <code>.crt</code>.</li>
+                        <li>En <em>Crear autorización a servicio</em>, autorizá ese certificado para el servicio <code>wsfe</code>.</li>
+                      </ul>
+                    ) : (
+                      <ul>
+                        <li>Entrá a ARCA con tu clave fiscal y abrí <em>Administración de Certificados Digitales</em>.</li>
+                        <li>Elegí <em>Agregar alias</em>, poné un nombre (por ejemplo <code>innovaweb</code>), subí el archivo <code>.csr</code> y descargá el <code>.crt</code>.</li>
+                        <li>En <em>Administrador de Relaciones de Clave Fiscal</em>, creá una nueva relación para el servicio <em>Facturación Electrónica</em> (dentro de WebServices) y elegí como representante el alias que creaste.</li>
+                        <li>En <em>Administración de puntos de venta y domicilios</em>, creá un punto de venta de tipo Web Services y cargá el número más arriba.</li>
+                      </ul>
+                    )}
+                    <span className={styles.hint}>
+                      Si algún servicio no te aparece, se agrega desde “Administrador de Relaciones de Clave Fiscal”. Tu contador puede ayudarte con estos pasos.
+                    </span>
+                  </div>
+                </li>
 
-            <li className={styles.step}>
-              <div className={styles.stepBody}>
-                <strong>Subí el certificado acá</strong>
-                <p>Es el archivo <code>.crt</code> que te dio ARCA.</p>
-                <div className={styles.stepActions}>
-                  <input
-                    ref={fileInputRef}
-                    type="file"
-                    accept=".crt,.pem,.cer,application/x-x509-ca-cert,application/x-pem-file"
-                    onChange={handleCertFile}
-                    className={styles.fileInput}
-                    aria-label="Archivo del certificado"
-                  />
-                  <button
-                    type="button"
-                    className={emisor.hasCsr && !emisor.hasCert ? styles.primaryBtn : styles.secondaryBtn}
-                    onClick={() => fileInputRef.current?.click()}
-                    disabled={certBusy || !emisor.hasCsr}
-                  >
-                    <Upload size={16} aria-hidden="true" />
-                    {emisor.hasCert ? 'Reemplazar certificado' : 'Subir certificado'}
-                  </button>
-                </div>
-                {emisor.hasCert && (
-                  <span className={styles.hint}>
-                    Cargado el {formatDate(emisor.certUploadedAt)}. Vence el {formatDate(emisor.certExpiresAt)}.
-                  </span>
-                )}
-              </div>
-            </li>
+                <li className={styles.step}>
+                  <div className={styles.stepBody}>
+                    <strong>Subí el certificado acá</strong>
+                    <p>Es el archivo <code>.crt</code> que te dio ARCA.</p>
+                    <div className={styles.stepActions}>
+                      <input
+                        ref={fileInputRef}
+                        type="file"
+                        accept=".crt,.pem,.cer,application/x-x509-ca-cert,application/x-pem-file"
+                        onChange={handleCertFile}
+                        className={styles.fileInput}
+                        aria-label="Archivo del certificado"
+                      />
+                      <button
+                        type="button"
+                        className={emisor.hasCsr && !emisor.hasCert ? styles.primaryBtn : styles.secondaryBtn}
+                        onClick={() => fileInputRef.current?.click()}
+                        disabled={certBusy || !emisor.hasCsr}
+                      >
+                        <Upload size={16} aria-hidden="true" />
+                        {emisor.hasCert ? 'Reemplazar certificado' : 'Subir certificado'}
+                      </button>
+                    </div>
+                    {emisor.hasCert && (
+                      <span className={styles.hint}>
+                        Cargado el {formatDate(emisor.certUploadedAt)}. Vence el {formatDate(emisor.certExpiresAt)}.
+                      </span>
+                    )}
+                  </div>
+                </li>
+              </>
+            ) : (
+              <>
+                <li className={styles.step}>
+                  <div className={styles.stepBody}>
+                    <strong>Subí tu clave privada y tu certificado</strong>
+                    <p>
+                      Son los dos archivos que generaste por fuera de la plataforma: la clave
+                      (<code>.key</code>) con la que armaste el pedido, y el certificado
+                      (<code>.crt</code>) que te dio ARCA para ese pedido.
+                    </p>
+                    <div className={styles.stepActions}>
+                      <input
+                        ref={keyInputRef}
+                        type="file"
+                        accept=".key,.pem,.txt"
+                        onChange={handleImportFile('key')}
+                        className={styles.fileInput}
+                        aria-label="Archivo de la clave privada"
+                      />
+                      <input
+                        ref={importCertInputRef}
+                        type="file"
+                        accept=".crt,.pem,.cer,application/x-x509-ca-cert,application/x-pem-file"
+                        onChange={handleImportFile('cert')}
+                        className={styles.fileInput}
+                        aria-label="Archivo del certificado"
+                      />
+                      <button
+                        type="button"
+                        className={styles.secondaryBtn}
+                        onClick={() => keyInputRef.current?.click()}
+                        disabled={certBusy || !encryptionConfigured}
+                      >
+                        <KeyRound size={16} aria-hidden="true" />
+                        {importFiles.key ? 'Cambiar clave' : 'Elegir clave (.key)'}
+                      </button>
+                      <button
+                        type="button"
+                        className={styles.secondaryBtn}
+                        onClick={() => importCertInputRef.current?.click()}
+                        disabled={certBusy || !encryptionConfigured}
+                      >
+                        <FileKey size={16} aria-hidden="true" />
+                        {importFiles.cert ? 'Cambiar certificado' : 'Elegir certificado (.crt)'}
+                      </button>
+                    </div>
+                    {(importFiles.key || importFiles.cert) && (
+                      <ul className={styles.fileList}>
+                        <li>Clave: {importFiles.key ? importFiles.key.name : 'sin elegir'}</li>
+                        <li>Certificado: {importFiles.cert ? importFiles.cert.name : 'sin elegir'}</li>
+                      </ul>
+                    )}
+                    <div className={styles.stepActions}>
+                      <button
+                        type="button"
+                        className={styles.primaryBtn}
+                        onClick={handleImport}
+                        disabled={certBusy || !encryptionConfigured || !importFiles.key || !importFiles.cert}
+                      >
+                        <Upload size={16} aria-hidden="true" />
+                        {certBusy ? 'Importando…' : emisor.hasCert ? 'Reemplazar certificado' : 'Importar'}
+                      </button>
+                    </div>
+                    {emisor.hasCert && (
+                      <span className={styles.hint}>
+                        Certificado cargado el {formatDate(emisor.certUploadedAt)}. Vence el {formatDate(emisor.certExpiresAt)}.
+                      </span>
+                    )}
+                    <span className={styles.hint}>
+                      La clave se guarda cifrada y no se puede volver a descargar. Una vez importada,
+                      borrá las copias que hayan circulado por mail, chat o carpetas compartidas.
+                    </span>
+                  </div>
+                </li>
+
+                <li className={styles.step}>
+                  <div className={styles.stepBody}>
+                    <strong>Confirmá que el certificado esté habilitado en ARCA</strong>
+                    {isHomologacion ? (
+                      <ul>
+                        <li>En <em>WSASS – Autogestión Certificados Homologación</em>, entrá a <em>Crear autorización a servicio</em> y autorizá el certificado para el servicio <code>wsfe</code>.</li>
+                      </ul>
+                    ) : (
+                      <ul>
+                        <li>En <em>Administrador de Relaciones de Clave Fiscal</em>, tiene que existir una relación para el servicio <em>Facturación Electrónica</em> (dentro de WebServices) con el alias de tu certificado como representante.</li>
+                        <li>En <em>Administración de puntos de venta y domicilios</em>, tenés que tener un punto de venta de tipo Web Services, cargado más arriba.</li>
+                      </ul>
+                    )}
+                    <span className={styles.hint}>
+                      Si ya lo hiciste cuando sacaste el certificado, no hace falta repetirlo. La prueba del paso siguiente lo confirma.
+                    </span>
+                  </div>
+                </li>
+              </>
+            )}
 
             <li className={styles.step}>
               <div className={styles.stepBody}>

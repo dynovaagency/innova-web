@@ -13,6 +13,12 @@
  *   3. El admin sube el .crt. Verificamos que corresponda a la clave
  *      privada guardada y al CUIT del emisor.
  *
+ * Certificado digital (importación):
+ *   Si el admin ya generó su clave y su certificado por fuera (por
+ *   ejemplo con OpenSSL), puede subir los dos archivos juntos. Se valida
+ *   que la clave sea legible, que corresponda al certificado y al CUIT,
+ *   y se guarda cifrada igual que en el flujo autogestionado.
+ *
  * Env vars:
  *   FISCAL_ENCRYPTION_KEY → 64 caracteres hex (32 bytes). Cifra las
  *                           claves privadas. Generarla con:
@@ -179,6 +185,62 @@ export const inspectCertificate = ({ certPem, privateKeyPem, cuit }) => {
 };
 
 /**
+ * Lee una clave privada subida por el admin (PEM, PKCS#1 o PKCS#8) y la
+ * devuelve normalizada en PKCS#8, que es el formato que guardamos.
+ *
+ * Devuelve { valid: true, privateKeyPem } o { valid: false, reason }.
+ */
+export const normalizePrivateKey = (keyPem) => {
+  const raw = String(keyPem || '').trim();
+  if (!raw.includes('PRIVATE KEY')) {
+    return {
+      valid: false,
+      reason: 'El archivo no es una clave privada. Tiene que ser el .key que generaste junto con el pedido de certificado.',
+    };
+  }
+  if (/ENCRYPTED/.test(raw)) {
+    return {
+      valid: false,
+      reason: 'La clave privada está protegida con contraseña. Exportala sin contraseña e intentá de nuevo.',
+    };
+  }
+
+  let key;
+  try {
+    key = crypto.createPrivateKey(raw);
+  } catch {
+    return { valid: false, reason: 'No se pudo leer la clave privada. Verificá que sea el archivo .key completo.' };
+  }
+  if (key.asymmetricKeyType !== 'rsa') {
+    return { valid: false, reason: 'La clave privada tiene que ser RSA (la que pide ARCA).' };
+  }
+
+  return { valid: true, privateKeyPem: key.export({ type: 'pkcs8', format: 'pem' }) };
+};
+
+/**
+ * Valida un par clave privada + certificado generados fuera de la
+ * plataforma. Combina normalizePrivateKey e inspectCertificate.
+ *
+ * Devuelve { valid: true, privateKeyPem, expiresAt } o { valid: false, reason }.
+ */
+export const inspectImportedPair = ({ keyPem, certPem, cuit }) => {
+  const key = normalizePrivateKey(keyPem);
+  if (!key.valid) return key;
+
+  const cert = inspectCertificate({ certPem, privateKeyPem: key.privateKeyPem, cuit });
+  if (!cert.valid) {
+    // El mensaje genérico habla del "último pedido generado", que acá no aplica.
+    const reason = /no corresponde al último pedido/.test(cert.reason)
+      ? 'La clave privada y el certificado no se corresponden. Subí el .key con el que generaste el pedido de ese certificado.'
+      : cert.reason;
+    return { valid: false, reason };
+  }
+
+  return { valid: true, privateKeyPem: key.privateKeyPem, expiresAt: cert.expiresAt };
+};
+
+/**
  * Huella corta del certificado. Sirve para saber si datos guardados (el
  * ticket de acceso de ARCA, la última prueba de conexión) corresponden
  * al certificado actual o a uno anterior.
@@ -214,6 +276,7 @@ const FIELD_LABELS = {
   punto_venta: 'Punto de venta',
   domicilio_fiscal: 'Domicilio fiscal',
   inicio_actividades: 'Inicio de actividades',
+  iibb: 'Ingresos Brutos',
 };
 
 /**
@@ -251,6 +314,7 @@ export const toApiEmisor = (row, { includeCsr = false } = {}) => {
     puntoVenta: row.punto_venta,
     domicilioFiscal: row.domicilio_fiscal,
     inicioActividades: row.inicio_actividades,
+    iibb: row.iibb,
     isDefault: row.is_default,
     active: row.active,
     hasCsr: Boolean(row.csr_pem),
